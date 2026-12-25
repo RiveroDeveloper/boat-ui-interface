@@ -13,6 +13,12 @@ app.use(express.static('templates'));
 app.use('/css', express.static('Clases Css'));
 app.use('/js', express.static('Clases JavaScript'));
 
+// Browser builds served straight from node_modules (see the import map in index.html)
+app.use('/vendor/gsap', express.static(__dirname + '/node_modules/gsap'));
+app.use('/vendor/maplibre', express.static(__dirname + '/node_modules/maplibre-gl/dist'));
+app.use('/vendor/leaflet-maplibre', express.static(__dirname + '/node_modules/@maplibre/maplibre-gl-leaflet'));
+app.use('/vendor/hanken', express.static(__dirname + '/node_modules/@fontsource-variable/hanken-grotesk'));
+
 // Serve the main interface at root
 app.get('/', (req, res) => {
   res.sendFile(__dirname + '/templates/index.html');
@@ -21,18 +27,19 @@ app.get('/', (req, res) => {
 // Enhanced boat data simulation
 class BoatDataSimulator {
   constructor() {
-    // Initial position (somewhere in a harbor/bay)
+    // Initial position: open water in New York's Upper Bay
     this.gps = {
-      latitude: 40.7128 + (Math.random() - 0.5) * 0.01,
-      longitude: -74.0060 + (Math.random() - 0.5) * 0.01
+      latitude: 40.6680 + (Math.random() - 0.5) * 0.006,
+      longitude: -74.0420 + (Math.random() - 0.5) * 0.006
     };
     
     // Navigation data
     this.navigation = {
       speed: 0, // knots
       heading: Math.random() * 360, // degrees
-      course: Math.random() * 360, // degrees
-      depth: 15 + Math.random() * 85 // meters
+      course: 0, // degrees, follows the heading
+      depth: 12 + Math.random() * 6, // meters
+      distance: 0 // nautical miles since the server started
     };
     
     // Engine data
@@ -51,6 +58,8 @@ class BoatDataSimulator {
       current: 0, // amperes
       alternatorVoltage: 0
     };
+    
+    this.navigation.course = this.navigation.heading;
     
     // Environmental data
     this.environment = {
@@ -94,7 +103,19 @@ class BoatDataSimulator {
       const lonChange = distanceNM * Math.sin(this.navigation.heading * Math.PI / 180) / 60;
       
       this.gps.latitude += latChange;
-      this.gps.longitude += lonChange;
+      this.gps.longitude += lonChange / Math.cos(this.gps.latitude * Math.PI / 180);
+      this.navigation.distance += distanceNM;
+      this.navigation.depth = Math.max(6, Math.min(24, this.navigation.depth + (Math.random() - 0.5) * 0.4));
+      
+      // The autopilot holds the set heading; without it the bow wanders a little
+      if (this.status.autopilot) {
+        const error = ((this.heldHeading - this.navigation.heading + 540) % 360) - 180;
+        this.navigation.heading += error * Math.min(1, deltaTime * 0.5);
+      } else {
+        this.navigation.heading += (Math.random() - 0.5) * 0.8;
+      }
+      this.navigation.heading = (this.navigation.heading + 360) % 360;
+      this.navigation.course = this.navigation.heading;
     }
     
     // Engine simulation
@@ -176,18 +197,28 @@ class BoatDataSimulator {
     } else {
       this.engine.rpm = 0;
       this.navigation.speed = 0;
+      this.status.autopilot = false;
     }
   }
   
   setSpeed(speed) {
+    if (!Number.isFinite(speed) || (speed > 0 && !this.status.engineRunning)) return;
     this.navigation.speed = Math.max(0, Math.min(35, speed));
-    if (speed > 0) {
-      this.engine.rpm = 800 + (speed / 35) * 3000; // RPM based on speed
+    if (this.status.engineRunning) {
+      this.engine.rpm = 800 + (this.navigation.speed / 35) * 3000; // RPM based on speed
     }
   }
   
   setHeading(heading) {
+    if (!Number.isFinite(heading)) return;
     this.navigation.heading = ((heading % 360) + 360) % 360;
+    this.navigation.course = this.navigation.heading;
+    this.heldHeading = this.navigation.heading;
+  }
+  
+  setAutopilot(active) {
+    this.status.autopilot = Boolean(active) && this.status.engineRunning;
+    this.heldHeading = this.navigation.heading;
   }
 }
 
@@ -201,20 +232,30 @@ io.on('connection', (socket) => {
   // Send initial data
   socket.emit('boatData', boatSimulator.getAllData());
   
-  // Handle control commands from client
+  // Handle control commands from client; every change is echoed at once
+  const echo = () => io.emit('boatData', boatSimulator.getAllData());
   socket.on('setEngine', (running) => {
-    boatSimulator.setEngineState(running);
+    boatSimulator.setEngineState(Boolean(running));
+    echo();
     console.log(`Engine ${running ? 'started' : 'stopped'}`);
   });
   
   socket.on('setSpeed', (speed) => {
-    boatSimulator.setSpeed(speed);
+    boatSimulator.setSpeed(Number(speed));
+    echo();
     console.log(`Speed set to ${speed} knots`);
   });
   
   socket.on('setHeading', (heading) => {
-    boatSimulator.setHeading(heading);
+    boatSimulator.setHeading(Number(heading));
+    echo();
     console.log(`Heading set to ${heading}°`);
+  });
+  
+  socket.on('setAutopilot', (active) => {
+    boatSimulator.setAutopilot(active);
+    console.log(`Autopilot ${active ? 'engaged' : 'released'}`);
+    echo();
   });
   
   socket.on('disconnect', () => {
