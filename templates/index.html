@@ -1,252 +1,105 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>SERENA - Boat Interface</title>
-    
-    <!-- CSS -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="SERENA: a live helm for steering a simulated boat and reading its instruments.">
+    <meta name="theme-color" content="#0a1724">
+    <title>SERENA</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f2436'/%3E%3Cpath d='M16 6c4.5 5 5.5 11 4.5 19h-9C10.5 17 11.5 11 16 6Z' fill='none' stroke='%23cfe6f0' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/vendor/hanken/index.css">
+    <link rel="stylesheet" href="/js/libs/leaflet/leaflet.css">
+    <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
     <link rel="stylesheet" href="/css/styles.css">
-    <link rel="stylesheet" href="/css/fonts.css">
-    
-    <!-- Leaflet CSS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
-          crossorigin=""/>
-    
-    <!-- Font Imports -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    
-    <!-- Socket.io -->
-    <script src="/socket.io/socket.io.js"></script>
+    <script>document.documentElement.dataset.theme = localStorage.getItem('serena-theme') || 'dark';</script>
+    <script type="importmap">{ "imports": { "gsap": "/vendor/gsap/index.js" } }</script>
 </head>
 <body>
-    <div class="container">
-        <!-- Header -->
-        <header class="header">
-            <div class="logo">⚓ SERENA</div>
-            <div class="status-indicators">
-                <div class="status-indicator">
-                    <div class="status-dot online" id="systemStatus"></div>
-                    <span id="connectionStatus">Connected</span>
-                </div>
-                <div class="status-indicator">
-                    <div class="current-time" id="currentTime">00:00</div>
-                </div>
+    <div class="app" id="app" data-page="navigation">
+        <div id="map" aria-label="Chart with the boat's position"></div>
+
+        <header class="top">
+            <h1 class="name glass">Serena</h1>
+            <nav class="views glass" role="tablist" aria-label="Readings">
+                <i class="views-thumb" aria-hidden="true"></i>
+                <button role="tab" id="tab-navigation" aria-controls="navigationPanel" aria-selected="true" data-page="navigation">Navigation</button>
+                <button role="tab" id="tab-engine" aria-controls="enginePanel" aria-selected="false" data-page="engine" tabindex="-1">Engine</button>
+                <button role="tab" id="tab-temperature" aria-controls="temperaturePanel" aria-selected="false" data-page="temperature" tabindex="-1">Weather</button>
+                <button role="tab" id="tab-battery" aria-controls="batteryPanel" aria-selected="false" data-page="battery" tabindex="-1">Battery</button>
+            </nav>
+            <div class="state glass">
+                <span class="link" id="link" data-state="wait"><i></i><span id="connectionStatus">Connecting</span></span>
+                <time id="currentTime">00:00</time>
+                <button class="theme" id="themeBtn" aria-label="Switch to light theme">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 1 0 14Z" fill="currentColor"/></svg>
+                </button>
             </div>
         </header>
 
-        <!-- Sidebar Navigation -->
-        <nav class="sidebar">
-            <button class="nav-btn active" data-page="navigation" title="Navigation">
-                <img src="./Imagenes/location.png" alt="Navigation">
-            </button>
-            <button class="nav-btn" data-page="temperature" title="Temperature">
-                <img src="./Imagenes/temperature.png" alt="Temperature">
-            </button>
-            <button class="nav-btn" data-page="battery" title="Battery">
-                <img src="./Imagenes/Battery side bar.png" alt="Battery">
-            </button>
-        </nav>
+        <div class="card glass" id="card">
+            <section id="navigationPanel" role="tabpanel" aria-labelledby="tab-navigation">
+                <p class="lead"><span id="speedDisplay">0.0</span> <small>knots</small></p>
+                <dl>
+                    <div><dt>Heading</dt><dd><span id="heading">000</span>° <span id="headingPoint">N</span></dd></div>
+                    <div><dt>Course</dt><dd><span id="course">0</span>°</dd></div>
+                    <div><dt>Depth</dt><dd><span id="depth">0.0</span> m</dd></div>
+                    <div><dt>Distance</dt><dd><span id="distance">0.00</span> nm</dd></div>
+                    <div><dt>Latitude</dt><dd id="latitude">0</dd></div>
+                    <div><dt>Longitude</dt><dd id="longitude">0</dd></div>
+                    <div><dt>Anchor</dt><dd id="anchorStatus">Up</dd></div>
+                </dl>
+            </section>
+            <section id="enginePanel" role="tabpanel" aria-labelledby="tab-engine" hidden>
+                <p class="lead"><span id="engineRPM">0</span> <small>rpm</small></p>
+                <svg class="spark" id="engineChart" viewBox="0 0 200 44" preserveAspectRatio="none" role="img" aria-label="Engine temperature over the last two minutes"><polyline points=""/></svg>
+                <dl>
+                    <div><dt>Temperature</dt><dd><span id="engineTemp">0</span> °C</dd></div>
+                    <div><dt>Oil pressure</dt><dd><span id="oilPressure">0</span> PSI</dd></div>
+                    <div><dt>Fuel level</dt><dd><span id="fuelLevel">0</span>%</dd></div>
+                    <div><dt>Fuel flow</dt><dd><span id="fuelFlow">0</span> L/h</dd></div>
+                    <div><dt>Hours</dt><dd><span id="engineHours">0</span></dd></div>
+                </dl>
+            </section>
+            <section id="temperaturePanel" role="tabpanel" aria-labelledby="tab-temperature" hidden>
+                <p class="lead"><span id="airTemp">0</span>° <small>air</small></p>
+                <dl>
+                    <div><dt>Water</dt><dd><span id="waterTemp">0</span> °C</dd></div>
+                    <div><dt>Wind</dt><dd><svg id="windArrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.5v9M3 7.5l3 3 3-3"/></svg><span id="windSpeed">0</span> kt <span id="windDirection">N</span></dd></div>
+                    <div><dt>Humidity</dt><dd><span id="humidity">0</span>%</dd></div>
+                    <div><dt>Barometer</dt><dd><span id="pressure">0</span> mb</dd></div>
+                </dl>
+            </section>
+            <section id="batteryPanel" role="tabpanel" aria-labelledby="tab-battery" hidden>
+                <p class="lead"><span id="batteryPercentage">0</span>% <small id="chargeState">reading</small></p>
+                <div class="bar" id="tank" aria-hidden="true"><i></i></div>
+                <dl>
+                    <div><dt>Voltage</dt><dd><span id="batteryVoltage">0</span> V</dd></div>
+                    <div><dt>Current</dt><dd><span id="batteryCurrent">0</span> A</dd></div>
+                    <div><dt>Alternator</dt><dd><span id="alternator">0</span> V</dd></div>
+                </dl>
+            </section>
+        </div>
 
-        <!-- Main Content -->
-        <main class="main-content">
-            <!-- Navigation Panel -->
-            <div class="content-panel" id="navigationPanel">
-                <div class="map-container">
-                    <div id="map"></div>
-                    <div class="map-overlay">
-                        <div class="coordinate-display">
-                            <div class="coordinate-item">
-                                <span class="coordinate-label">Latitude:</span>
-                                <span class="coordinate-value" id="latitude">40.7128°</span>
-                            </div>
-                            <div class="coordinate-item">
-                                <span class="coordinate-label">Longitude:</span>
-                                <span class="coordinate-value" id="longitude">-74.0060°</span>
-                            </div>
-                            <div class="coordinate-item">
-                                <span class="coordinate-label">Speed:</span>
-                                <span class="coordinate-value" id="currentSpeed">0.0 kt</span>
-                            </div>
-                            <div class="coordinate-item">
-                                <span class="coordinate-label">Heading:</span>
-                                <span class="coordinate-value" id="heading">0°</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+        <section class="dock glass" aria-label="Controls">
+            <button class="key primary" id="engineBtn" aria-pressed="false">Start engine</button>
+            <label class="throttle"><span>Throttle</span><input type="range" id="throttle" min="0" max="35" step="1" value="0" disabled><output id="throttleOut">0 kt</output></label>
+            <div class="steer" role="group" aria-label="Steer">
+                <button data-turn="-10" aria-label="10 degrees to port">−10°</button>
+                <button data-turn="-1" aria-label="1 degree to port">−1°</button>
+                <button data-turn="1" aria-label="1 degree to starboard">+1°</button>
+                <button data-turn="10" aria-label="10 degrees to starboard">+10°</button>
             </div>
-
-            <!-- Temperature Panel -->
-            <div class="content-panel" id="temperaturePanel" style="display: none;">
-                <div class="temperature-display">
-                    <div class="temp-readings">
-                        <div class="temp-card">
-                            <div class="temp-icon">🌡️</div>
-                            <div class="temp-value" id="airTemp">22°</div>
-                            <div class="temp-label">Air Temperature</div>
-                        </div>
-                        <div class="temp-card">
-                            <div class="temp-icon">🌊</div>
-                            <div class="temp-value" id="waterTemp">18°</div>
-                            <div class="temp-label">Water Temperature</div>
-                        </div>
-                        <div class="temp-card">
-                            <div class="temp-icon">🔥</div>
-                            <div class="temp-value" id="engineTemp">85°</div>
-                            <div class="temp-label">Engine Temperature</div>
-                        </div>
-                        <div class="temp-card">
-                            <div class="temp-icon">💨</div>
-                            <div class="temp-value" id="humidity">65%</div>
-                            <div class="temp-label">Humidity</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Battery Panel -->
-            <div class="content-panel" id="batteryPanel" style="display: none;">
-                <div class="battery-display">
-                    <div class="battery-main">
-                        <div class="battery-visual">
-                            <div class="battery-terminal"></div>
-                            <div class="battery-level" id="batteryLevel" style="height: 85%;"></div>
-                        </div>
-                        <div class="battery-percentage" id="batteryPercentage">85%</div>
-                    </div>
-                    <div class="battery-stats">
-                        <div class="temp-card">
-                            <div class="temp-icon">⚡</div>
-                            <div class="temp-value" id="batteryVoltage">12.6V</div>
-                            <div class="temp-label">Voltage</div>
-                        </div>
-                        <div class="temp-card">
-                            <div class="temp-icon">🔄</div>
-                            <div class="temp-value" id="batteryCurrent">-2.5A</div>
-                            <div class="temp-label">Current</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </main>
-
-        <!-- Controls Panel -->
-        <aside class="controls-panel">
-            <!-- Navigation Data -->
-            <section class="control-section">
-                <h3 class="control-title">Navigation</h3>
-                <div class="data-grid">
-                    <div class="data-item">
-                        <div class="data-label">Speed</div>
-                        <div class="data-value" id="speedDisplay">0.0<span class="data-unit">kt</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Depth</div>
-                        <div class="data-value" id="depth">15.2<span class="data-unit">m</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Course</div>
-                        <div class="data-value" id="course">045<span class="data-unit">°</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Distance</div>
-                        <div class="data-value" id="distance">2.4<span class="data-unit">nm</span></div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Engine Data -->
-            <section class="control-section">
-                <h3 class="control-title">Engine</h3>
-                <div class="data-grid">
-                    <div class="data-item">
-                        <div class="data-label">RPM</div>
-                        <div class="data-value" id="engineRPM">0</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Hours</div>
-                        <div class="data-value" id="engineHours">1250<span class="data-unit">h</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Oil Pressure</div>
-                        <div class="data-value" id="oilPressure">35<span class="data-unit">PSI</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Fuel Flow</div>
-                        <div class="data-value" id="fuelFlow">0.0<span class="data-unit">L/h</span></div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Environmental Data -->
-            <section class="control-section">
-                <h3 class="control-title">Environment</h3>
-                <div class="data-grid">
-                    <div class="data-item">
-                        <div class="data-label">Wind Speed</div>
-                        <div class="data-value" id="windSpeed">12<span class="data-unit">kt</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Wind Dir</div>
-                        <div class="data-value" id="windDirection">NE</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Pressure</div>
-                        <div class="data-value" id="pressure">1013<span class="data-unit">mb</span></div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Fuel Level</div>
-                        <div class="data-value" id="fuelLevel">85<span class="data-unit">%</span></div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- System Status -->
-            <section class="control-section">
-                <h3 class="control-title">System Status</h3>
-                <div class="status-grid">
-                    <div class="status-item">
-                        <div class="status-icon" id="engineStatus" style="background: var(--danger);"></div>
-                        <span class="status-text">Engine</span>
-                    </div>
-                    <div class="status-item">
-                        <div class="status-icon" id="autopilotStatus" style="background: var(--danger);"></div>
-                        <span class="status-text">Autopilot</span>
-                    </div>
-                    <div class="status-item">
-                        <div class="status-icon" id="anchorStatus" style="background: var(--danger);"></div>
-                        <span class="status-text">Anchor</span>
-                    </div>
-                    <div class="status-item">
-                        <div class="status-icon" id="navigationStatus" style="background: var(--success);"></div>
-                        <span class="status-text">Navigation</span>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Controls -->
-            <section class="control-section">
-                <h3 class="control-title">Controls</h3>
-                <div class="control-buttons">
-                    <button class="control-btn" id="engineBtn">Start Engine</button>
-                    <button class="control-btn" id="autopilotBtn">Autopilot</button>
-                    <button class="control-btn danger" id="emergencyBtn">Emergency</button>
-                </div>
-            </section>
-        </aside>
-
-        <!-- Footer - Simple without floating boat -->
-        <footer class="footer">
-            <div class="logo">⚓ SERENA Marine Interface</div>
-        </footer>
+            <button class="key" id="autopilotBtn" aria-pressed="false" disabled>Autopilot</button>
+            <button class="key stop" id="emergencyBtn">Emergency stop</button>
+        </section>
+        <button class="recentre glass" id="recentreBtn" hidden>Centre on boat</button>
     </div>
+    <div class="toast glass" id="toast" role="status"></div>
 
-    <!-- Scripts -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
-            crossorigin=""></script>
-    <script src="/js/main.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/js/libs/leaflet/leaflet.js"></script>
+    <script src="/vendor/maplibre/maplibre-gl.js"></script>
+    <script src="/vendor/leaflet-maplibre/leaflet-maplibre-gl.js"></script>
+    <script type="module" src="/js/main.js"></script>
 </body>
 </html>
